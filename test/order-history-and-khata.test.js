@@ -40,3 +40,12 @@ test('rejects a nonnumeric settlement without changing the account or adding a r
   assert.deepEqual(db.settlements, []);
   assert.equal(db.nextSettlementId, 1);
 });
+
+test('rejects a fractional paisa instead of recording a receipt without credit', () => {
+  const customer = { id: 1, totalSettled: 1200 };
+  const db = { customers: [customer], settlements: [], nextSettlementId: 1 };
+
+  assert.equal(ledger.recordSettlement(db, 1, 0.004, 'cash').ok, false);
+  assert.equal(customer.totalSettled, 1200);
+  assert.deepEqual(db.settlements, []);
+});
