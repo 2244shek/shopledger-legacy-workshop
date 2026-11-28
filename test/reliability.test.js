@@ -204,3 +204,22 @@ test('reloading the page retains an unresolved checkout key for the same payload
   retry.respond(201, { id: 1, total: 105 });
   assert.equal(saved.has('shopledger.checkout'), false);
 });
+
+test('a different checkout does not replace an unresolved checkout key', () => {
+  const app = browser();
+  const place = app.element('place');
+  app.run("allProducts = [{ id: 1, name: 'Rice', price: 100 }]; cartQuantities[1] = 1;");
+  place.onclick();
+  const first = app.requests.at(-1);
+  first.ontimeout();
+
+  app.run('cartQuantities[1] = 2;');
+  place.onclick();
+  const second = app.requests.at(-1);
+  assert.notEqual(second.attemptKey, first.attemptKey);
+  second.respond(400, { error: 'Order rejected' });
+
+  app.run('cartQuantities[1] = 1;');
+  place.onclick();
+  assert.equal(app.requests.at(-1).attemptKey, first.attemptKey);
+});

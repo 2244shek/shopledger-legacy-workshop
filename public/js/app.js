@@ -43,12 +43,12 @@ function post(url, data, cb, key) {
 function loadAttempt(storageKey) {
   var saved;
   try { saved = JSON.parse(window.sessionStorage.getItem(storageKey)); } catch (error) { /* Storage is optional. */ }
-  return { storageKey: storageKey, signature: saved && saved.signature, key: saved && saved.key };
+  return { storageKey: storageKey, keys: Object.assign(Object.create(null), saved) };
 }
 
 function saveAttempt(attempt) {
   try {
-    if (attempt.signature) window.sessionStorage.setItem(attempt.storageKey, JSON.stringify(attempt));
+    if (Object.keys(attempt.keys).length) window.sessionStorage.setItem(attempt.storageKey, JSON.stringify(attempt.keys));
     else window.sessionStorage.removeItem(attempt.storageKey);
   } catch (error) { /* The in-memory attempt still protects retries in this tab. */ }
 }
@@ -56,20 +56,19 @@ function saveAttempt(attempt) {
 function submitOnce(button, attempt, url, payload, callback) {
   if (button.disabled) return;
   var signature = url + JSON.stringify(payload);
-  if (signature !== attempt.signature) {
-    attempt.signature = signature;
-    attempt.key = window.crypto.getRandomValues(new Uint32Array(4)).join('-');
+  if (!attempt.keys[signature]) {
+    attempt.keys[signature] = window.crypto.getRandomValues(new Uint32Array(4)).join('-');
     saveAttempt(attempt);
   }
   button.disabled = true;
   post(url, payload, function (status, result) {
     button.disabled = false;
     if (status >= 200 && status < 500) {
-      attempt.signature = null;
+      delete attempt.keys[signature];
       saveAttempt(attempt);
     }
     callback(status, result);
-  }, attempt.key);
+  }, attempt.keys[signature]);
 }
 
 function fmtMoney(n) {
