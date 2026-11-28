@@ -12,9 +12,12 @@ router.get('/customers', function (req, res) {
   });
 });
 
-router.post('/customers/:id/settle', function (req, res) {
+router.post('/customers/:id/settle', store.lockWrite, function (req, res) {
   var db = store.read();
   var body = req.body || {};
+  var attempt = store.attempt(db, req, 'settle:' + req.params.id);
+  if (attempt.error) return res.status(attempt.status).json({ error: attempt.error });
+  if (attempt.response) return res.status(201).json(attempt.response);
 
   // Pass amount directly from request payload
   var result = ledger.recordSettlement(
@@ -34,6 +37,7 @@ router.post('/customers/:id/settle', function (req, res) {
     'KHATA_SETTLEMENT',
     result.customer.name + ' settled ₹' + body.amount + ' via ' + (body.mode || 'upi').toUpperCase()
   );
+  store.rememberAttempt(db, attempt, result);
   store.write(db);
 
   res.status(201).json(result);

@@ -26,33 +26,20 @@ router.get('/orders/:id', function (req, res) {
   res.json(o);
 });
 
-router.post('/orders', function (req, res) {
+router.post('/orders', store.lockWrite, function (req, res) {
   var db = store.read();
   var body = req.body || {};
-  var items = [];
+  var attempt = store.attempt(db, req, 'order');
+  if (attempt.error) return res.status(attempt.status).json({ error: attempt.error });
+  if (attempt.response) return res.status(201).json(attempt.response);
 
-  if (!body.items || !body.items.length) {
-    return res.status(400).json({ error: 'Pick at least one item to place an order' });
+  var status = body.status === undefined ? 'completed' : body.status;
+  if (status !== 'completed' && status !== 'pending') {
+    return res.status(400).json({ error: 'Order status must be completed or pending' });
   }
-
-  for (var i = 0; i < body.items.length; i++) {
-    var p = inventory.find(db.products, body.items[i].id);
-    if (!p) {
-      return res.status(400).json({ error: 'Unknown product ID ' + body.items[i].id });
-    }
-    var q = parseInt(body.items[i].qty, 10);
-    if (!q || q < 1) q = 1;
-
-    // Note: hsn is stored on line items; tax slab is resolved via lib/tax.js
-    items.push({
-      id: p.id,
-      sku: p.sku,
-      name: p.name,
-      hsn: p.hsn,
-      price: p.price,
-      qty: q
-    });
-  }
+  var resolved = inventory.resolveItems(db.products, body.items);
+  if (resolved.error) return res.status(400).json({ error: resolved.error });
+  var items = resolved.items;
 
   var stock = inventory.check(db.products, items);
   if (!stock.ok) {
@@ -96,22 +83,24 @@ router.post('/orders', function (req, res) {
     customer: customerName,
     customerId: customerId,
     paymentMode: paymentMode,
-    status: body.status || 'completed',
+    status: status,
     items: items,
     coupon: rawCoupon,
     subtotal: totals.subtotal,
     discount: totals.discount,
     tax: totals.tax,
-    total: totals.total
+    total: totals.total,
+    pricingLines: totals.lines
   });
 
   store.appendAudit(db, 'ORDER_CREATED', 'Order #' + order.id + ' (' + customerName + ') ₹' + order.total.toFixed(2));
+  store.rememberAttempt(db, attempt, order);
   store.write(db);
 
   res.status(201).json(order);
 });
 
-router.post('/orders/:id/cancel', function (req, res) {
+router.post('/orders/:id/cancel', store.lockWrite, function (req, res) {
   var db = store.read();
   var reason = (req.body && req.body.reason) ? req.body.reason : 'Cancelled from order desk';
   var result = orders.cancel(db, req.params.id, reason);
@@ -123,6 +112,15 @@ router.post('/orders/:id/cancel', function (req, res) {
   store.appendAudit(db, 'ORDER_CANCELLED', 'Order #' + result.order.id + ' cancelled');
   store.write(db);
 
+  res.json(result.order);
+});
+
+router.post('/orders/:id/complete', store.lockWrite, function (req, res) {
+  var db = store.read();
+  var result = orders.complete(db, req.params.id);
+  if (!result.ok) return res.status(400).json({ error: result.error });
+  store.appendAudit(db, 'ORDER_COMPLETED', 'Order #' + result.order.id + ' marked as completed');
+  store.write(db);
   res.json(result.order);
 });
 
